@@ -51,7 +51,8 @@ final class Portal {
                 && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL);
     }
-    static String check(Context c, Network n, JSONArray pair) throws Exception {
+    static final String PENDING="seu-wlan · 待登录";
+    static String check(Context c, Network n, boolean approved) throws Exception {
         if (online(c,n)) return "Wi-Fi 已联网，无需认证";
         JSONObject state = get(n,STATUS);
         if ("1".equals(state.optString("result"))) return "已认证 · 校园网在线";
@@ -61,6 +62,13 @@ final class Portal {
             if (!state.isNull(k) && !state.optString(k).isEmpty()) { ip=state.getString(k); break; }
         }
         if (ip.isEmpty()) return "网关未返回校园网 IP";
+        if (Thread.currentThread().isInterrupted() || !n.equals(wifi(c)) || !campus(c))
+            return "网络已变化，请重新检查";
+        if (online(c,n)) return "Wi-Fi 已联网，无需认证";
+        if (!approved) return PENDING;
+        JSONArray pair;
+        try { pair=Vault.read(c); }
+        catch(Exception e){return "无法读取凭据，请重新填写账号和密码";}
         String login = Uri.parse("https://w.seu.edu.cn:801/eportal/?c=Portal&a=login&callback=dr1003&login_method=1")
                 .buildUpon().appendQueryParameter("user_account",",0,"+pair.getString(0))
                 .appendQueryParameter("user_password",pair.getString(1))
