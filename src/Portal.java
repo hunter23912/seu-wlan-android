@@ -43,7 +43,16 @@ final class Portal {
         }
         return null;
     }
+    static boolean online(Context c, Network wifi) {
+        if (wifi==null) return false;
+        NetworkCapabilities caps=c.getSystemService(ConnectivityManager.class).getNetworkCapabilities(wifi);
+        return caps!=null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL);
+    }
     static String check(Context c, Network n, JSONArray pair) throws Exception {
+        if (online(c,n)) return "Wi-Fi 已联网，无需认证";
         JSONObject state = get(n,STATUS);
         if ("1".equals(state.optString("result"))) return "已认证 · 校园网在线";
         if (!"0".equals(state.optString("result"))) return "网关状态未知，未提交密码";
@@ -57,7 +66,8 @@ final class Portal {
                 .appendQueryParameter("user_password",pair.getString(1))
                 .appendQueryParameter("wlan_user_ip",ip).build().toString();
         if (Thread.currentThread().isInterrupted() || !campus(c) || !n.equals(wifi(c)))
-            return "网络已变化，等待重试";
+            return "网络已变化，请重新认证";
+        if (online(c,n)) return "Wi-Fi 已联网，无需认证";
         if (!"1".equals(get(n,login).optString("result"))) return "认证被拒绝，请核对账号密码";
         for (int i=0;i<3;i++) {
             Thread.sleep(500);

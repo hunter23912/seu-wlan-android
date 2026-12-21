@@ -15,7 +15,9 @@ public class Main extends Activity {
     private LinearLayout box;
     private EditText user, password;
     private TextView state;
-    private Button start;
+    private Button start, clear;
+    private Thread request;
+    private boolean visible;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final int teal=0xff00685d, ink=0xff123b39;
     private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
@@ -55,7 +57,7 @@ public class Main extends Activity {
     }
     private boolean saved(){return getSharedPreferences("local",0).contains("data");}
     private void refresh(){
-        start.setText(saved()?"启用或立即检查":"保存并启用自动认证");
+        start.setText(saved()?"立即认证":"保存并认证");
         user.setHint(saved()?"已保存账号 · 留空沿用":"一卡通号");
         password.setHint(saved()?"已保存密码 · 留空沿用":"校园网密码");
     }
@@ -72,27 +74,28 @@ public class Main extends Activity {
         page.addView(box); setContentView(page);
         label("SEU   /   seu-wlan",14,6).setTextColor(teal);
         label("东南校园网",30,6).setTypeface(Typeface.DEFAULT_BOLD);
-        state=label("",16,20);
+        state=label("连接 seu-wlan 后，填写账号和密码",16,20);
         state.setBackground(bg(0xffc8eee3)); state.setPadding(dp(16),dp(18),dp(16),dp(18));
-        label("先在系统 Wi-Fi 设置中连接 seu-wlan 并打开自动连接。",15,18);
+        label("保存后，每次打开应用会检查一次。已在线时不会重复登录。",15,18);
         button("打开 Wi-Fi 设置",false,v->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
         user=field("一卡通号",1|0x80000);
         password=field("校园网密码",1|0x80);
         label("凭据仅在本机加密保存。识别 Wi-Fi 名称需要精确位置权限和系统定位开关，应用不读取坐标。",14,12);
         start=button("启用",true,v->enable());
-        button("停止自动认证",false,v->halt());
-        button("清除本机账号和密码",false,v->{
-            halt();
+
+        clear=button("清除本机账号和密码",false,v->{
+            state.setText("请填写账号和密码");
             try { Vault.clear(this); user.setText(""); password.setText(""); refresh(); toast("已清除"); }
             catch(Exception e){ toast("清除失败，请在系统中清除应用数据"); }
         });
-        label("非官方工具   ·   重启手机后请重新启用",13,18);
+        label("非官方工具   ·   按需登录，无后台轮询",13,18);
         refresh();
     }
     private void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
-    private void halt(){
-        stopService(new Intent(this,Monitor.class));
-        Monitor.status="自动认证已停止";
+    private boolean skipOnline(){
+        if (!Portal.online(this,Portal.wifi(this))) return false;
+        state.setText("Wi-Fi 已联网，无需认证");
+        return true;
     }
     private void enable(){
         String u=user.getText().toString().trim(), p=password.getText().toString();
@@ -101,32 +104,77 @@ public class Main extends Activity {
             try { Vault.save(this,u,p); user.setText(""); password.setText(""); refresh(); }
             catch(Exception e){ toast("无法加密保存，请检查手机安全设置");return; }
         }
+        if (skipOnline()) return;
         if (checkSelfPermission(ACCESS_FINE_LOCATION)!=0){
             requestPermissions(new String[]{ACCESS_COARSE_LOCATION,ACCESS_FINE_LOCATION},1);return;
         }
         if (!getSystemService(LocationManager.class).isLocationEnabled()){
-            toast("请打开定位后返回，再点启用");
+            toast("请打开定位后返回，再点立即认证");
             startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));return;
         }
-        if (Build.VERSION.SDK_INT>=33 && checkSelfPermission(POST_NOTIFICATIONS)!=0 &&
-                !getPreferences(0).getBoolean("asked",false)){
-            getPreferences(0).edit().putBoolean("asked",true).apply();
-            requestPermissions(new String[]{POST_NOTIFICATIONS},2);return;
-        }
-        try { startForegroundService(new Intent(this,Monitor.class)); }
-        catch(RuntimeException e){toast("请允许应用在前台运行后重试");}
+        checkOnce();
     }
     public void onRequestPermissionsResult(int id,String[] names,int[] grants){
         super.onRequestPermissionsResult(id,names,grants);
         if (checkSelfPermission(ACCESS_FINE_LOCATION)==0) enable();
-        else toast("请在应用权限中开启精确位置，选择使用时允许");
+        else state.setText("请允许使用应用时访问精确位置，以识别 seu-wlan");
     }
-    private final Runnable tick=new Runnable(){
-        public void run(){
-            state.setText((Monitor.active?"●  运行中\n":"○  ")+Monitor.status);
-            ui.postDelayed(this,700);
+    private void busy(boolean running){
+        start.setEnabled(!running);
+        clear.setEnabled(!running);
+        user.setEnabled(!running);
+        password.setEnabled(!running);
+        start.setText(running?"正在检查…":"立即认证");
+    }
+    private String authenticate(){
+        try {
+            android.net.Network wifi=Portal.wifi(this);
+            if (Portal.online(this,wifi)) return "Wi-Fi 已联网，无需认证";
+            if (wifi==null || !Portal.campus(this)) return "请先连接 seu-wlan，再返回应用";
+            org.json.JSONArray pair;
+            try { pair=Vault.read(this); }
+            catch(Exception e){return "无法读取凭据，请重新填写账号和密码";}
+            return Portal.check(this,wifi,pair);
+        } catch(Exception e){
+            return "无法确认网关状态，请检查 Wi-Fi 后重试";
         }
-    };
-    protected void onResume(){super.onResume(); tick.run();}
-    protected void onPause(){ui.removeCallbacks(tick);super.onPause();}
+    }
+    private void checkOnce(){
+        if (!visible || request!=null) return;
+        busy(true);
+        state.setText("正在检查校园网认证状态…");
+        request=new Thread(()->{
+            Thread current=Thread.currentThread();
+            String result=authenticate();
+            ui.post(()->{
+                if (request!=current) return;
+                request=null;
+                busy(false);
+                state.setText(result);
+            });
+        },"campus-login");
+        request.start();
+    }
+    protected void onStart(){
+        super.onStart();
+        visible=true;
+        if (skipOnline()) return;
+        if (!saved()) state.setText("连接 seu-wlan 后，填写账号和密码");
+        if (!saved() || user.length()!=0 || password.length()!=0) return;
+        if (checkSelfPermission(ACCESS_FINE_LOCATION)!=0 ||
+                !getSystemService(LocationManager.class).isLocationEnabled()){
+            state.setText("点「立即认证」并允许精确位置，保持系统定位开启");
+            return;
+        }
+        checkOnce();
+    }
+    protected void onStop(){
+        visible=false;
+        if (request!=null){
+            request.interrupt();
+            request=null;
+            busy(false);
+        }
+        super.onStop();
+    }
 }

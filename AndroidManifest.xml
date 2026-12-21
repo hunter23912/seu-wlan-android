@@ -1,13 +1,10 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.hunter23912.seuwlan" android:versionCode="1" android:versionName="1.0.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.hunter23912.seuwlan" android:versionCode="2" android:versionName="1.1.0">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application android:label="东南校园网" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:icon="@drawable/campus" android:usesCleartextTraffic="false" android:allowBackup="false">
         <activity android:name=".Main" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -15,6 +12,5 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <service android:name=".Monitor" android:exported="false" android:foregroundServiceType="location"/>
     </application>
 </manifest>
