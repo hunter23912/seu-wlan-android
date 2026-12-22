@@ -10,7 +10,11 @@ import org.json.*;
 
 final class Portal {
     private static final String STATUS = "https://w.seu.edu.cn/drcom/chkstatus?callback=dr1002";
-    private static JSONObject get(Network wifi, String url) throws Exception {
+    private static JSONObject get(Network wifi, String url, Diagnosis.Step step) throws Diagnosis {
+        try { return request(wifi,url); }
+        catch(Exception e){ throw new Diagnosis(step,e); }
+    }
+    private static JSONObject request(Network wifi, String url) throws Exception {
         HttpsURLConnection h = (HttpsURLConnection) wifi.openConnection(new URL(url));
         try {
             h.setConnectTimeout(4500);
@@ -75,7 +79,7 @@ final class Portal {
         if (!confirmed && id!=WifiName.CAMPUS)
             return id==WifiName.UNKNOWN ? "已连接 Wi-Fi，系统未提供名称。确认是校园网后可手动登录。"
                     : "当前 Wi-Fi 名称与 seu-wlan 不同，请核对后再手动登录。";
-        JSONObject state = get(n,STATUS);
+        JSONObject state = get(n,STATUS,Diagnosis.Step.STATUS);
         if ("1".equals(state.optString("result"))) return "已认证 · 校园网在线";
         if (!"0".equals(state.optString("result"))) return "网关状态未知，未提交密码";
         String ip = "";
@@ -97,10 +101,10 @@ final class Portal {
         if (Thread.currentThread().isInterrupted() || (!confirmed && name(c,n)!=WifiName.CAMPUS) || !n.equals(wifi(c)))
             return "网络已变化，请重新认证";
         if (online(c,n)) return "Wi-Fi 已联网，无需认证";
-        if (!"1".equals(get(n,login).optString("result"))) return "认证被拒绝，请核对账号密码";
+        if (!"1".equals(get(n,login,Diagnosis.Step.LOGIN).optString("result"))) return "认证被拒绝，请核对账号密码";
         for (int i=0;i<3;i++) {
             Thread.sleep(500);
-            if ("1".equals(get(n,STATUS).optString("result"))) return SUCCESS;
+            if ("1".equals(get(n,STATUS,Diagnosis.Step.VERIFY).optString("result"))) return SUCCESS;
         }
         return "尚未确认登录成功";
     }

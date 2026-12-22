@@ -89,7 +89,7 @@ public class Main extends Activity {
                 requestPermissions(new String[]{ACCESS_COARSE_LOCATION,ACCESS_FINE_LOCATION},1);
             else startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
         });
-        button("打开 Wi-Fi 设置",false,v->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
+
 
 
         clear=button("清除本机账号和密码",false,v->{
@@ -143,12 +143,8 @@ public class Main extends Activity {
     private String authenticate(Network wifi,boolean approved,boolean confirmed,JSONArray input){
         try {
             return Portal.check(this,wifi,approved,confirmed,input);
-        } catch(javax.net.ssl.SSLException e){
-            return "无法验证学校网关的安全连接，请使用系统登录页";
-        } catch(java.net.SocketTimeoutException e){
-            return "学校网关响应超时，请重新检查或使用系统登录页";
-        } catch(java.io.IOException e){
-            return "无法访问学校网关，请检查 Wi-Fi 或使用系统登录页";
+        } catch(Diagnosis e){
+            return e.getMessage();
         } catch(Exception e){
             return "无法识别网关响应，请使用系统登录页";
         }
