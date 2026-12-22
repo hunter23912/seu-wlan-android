@@ -4,7 +4,8 @@ import android.app.Activity;
 import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
-import android.location.LocationManager;
+import android.net.Network;
+import org.json.JSONArray;
 import android.os.*;
 import android.provider.Settings;
 import android.view.*;
@@ -57,7 +58,7 @@ public class Main extends Activity {
     }
     private boolean saved(){return getSharedPreferences("local",0).contains("data");}
     private void refresh(){
-        start.setText(saved()?"连接校园网":"保存并连接校园网");
+        start.setText(saved()?"手动登录":"手动登录并保存");
         clear.setVisibility(saved()?View.VISIBLE:View.GONE);
         user.setHint(saved()?"已保存账号 · 留空沿用":"一卡通号");
         password.setHint(saved()?"已保存密码 · 留空沿用":"校园网密码");
@@ -77,12 +78,17 @@ public class Main extends Activity {
         label("东南校园网",30,6).setTypeface(Typeface.DEFAULT_BOLD);
         state=label("连接 seu-wlan 后，填写账号和密码",16,20);
         state.setBackground(bg(0xffc8eee3)); state.setPadding(dp(16),dp(18),dp(16),dp(18));
-        label("打开时只检查网络。待登录时点「连接校园网」，自动使用已保存的账号和密码。",15,18);
+        label("首次填写账号和密码，登录成功后自动保存。已保存时可留空，直接点登录。",15,18);
         user=field("一卡通号",1|0x80000);
         password=field("校园网密码",1|0x80);
-        label("凭据仅在本机加密保存。识别 Wi-Fi 名称需要精确位置权限和系统定位开关，应用不读取坐标。",14,12);
+        label("凭据仅在本机加密保存。无法识别 Wi-Fi 名称时，请先在系统设置中确认已连接校园网。",14,12);
         start=button("连接校园网",true,v->connect());
-        retry=button("重新检查",false,v->inspect(true));
+        retry=button("重新检查",false,v->inspect());
+        button("授权识别 Wi-Fi 名称（可选）",false,v->{
+            if (checkSelfPermission(ACCESS_FINE_LOCATION)!=0)
+                requestPermissions(new String[]{ACCESS_COARSE_LOCATION,ACCESS_FINE_LOCATION},1);
+            else startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+        });
         button("打开 Wi-Fi 设置",false,v->startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
 
 
@@ -95,73 +101,79 @@ public class Main extends Activity {
         refresh();
     }
     private void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
-    private void showForm(boolean pending){
-        int visibility=pending?View.VISIBLE:View.GONE;
-        start.setVisibility(visibility);
-        user.setVisibility(visibility);
-        password.setVisibility(visibility);
-    }
-    private void inspect(boolean prompt){
+    private void inspect(){
         if (!visible || request!=null) return;
-        showForm(false);
-        android.net.Network wifi=Portal.wifi(this);
-        if (Portal.online(this,wifi)){
-            state.setText("Wi-Fi 已联网，无需认证"); return;
-        }
-        if (wifi==null){state.setText("请先连接 seu-wlan");return;}
-        if (checkSelfPermission(ACCESS_FINE_LOCATION)!=0){
-            state.setText("点「重新检查」并允许精确位置，以识别 Wi-Fi 名称");
-            if (prompt) requestPermissions(new String[]{ACCESS_COARSE_LOCATION,ACCESS_FINE_LOCATION},1);
-            return;
-        }
-        if (!getSystemService(LocationManager.class).isLocationEnabled()){
-            state.setText("请点「重新检查」并开启系统定位");
-            if (prompt) startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
-            return;
-        }
-        runCheck(false);
+        refresh();
+        Network wifi=Portal.wifi(this);
+        if (wifi==null){state.setText("系统未提供 Wi-Fi 连接，请检查 Wi-Fi 设置");return;}
+        runCheck(wifi,false,false,null);
     }
     private void connect(){
-        if (!visible || request!=null || start.getVisibility()!=View.VISIBLE) return;
+        if (!visible || request!=null) return;
+        Network wifi=Portal.wifi(this);
+        if (wifi==null){state.setText("未检测到 Wi-Fi，请先连接校园网");return;}
+        if (Portal.online(this,wifi)){state.setText("Wi-Fi 已联网，无需认证");return;}
         String u=user.getText().toString().trim(), p=password.getText().toString();
-        if (!u.isEmpty() || !p.isEmpty() || !saved()) {
-            if (u.isEmpty() || p.isEmpty()){toast("请同时填写一卡通号和密码");return;}
-            try { Vault.save(this,u,p); user.setText(""); password.setText(""); refresh(); }
-            catch(Exception e){ toast("无法加密保存，请检查手机安全设置");return; }
+        if ((u.isEmpty() || p.isEmpty()) && (!saved() || !u.isEmpty() || !p.isEmpty())){
+            toast("请同时填写一卡通号和密码");return;
         }
-        runCheck(true);
+        JSONArray input=u.isEmpty()?null:new JSONArray().put(u).put(p);
+        if (Portal.name(this,wifi)==WifiName.CAMPUS) {
+            runCheck(wifi,true,false,input);
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("确认已连接校园网？")
+            .setMessage("应用未能确认当前 Wi-Fi 是 seu-wlan。请核对系统 Wi-Fi 设置。继续后会先向学校网关检查状态，仅在待登录时提交凭据。")
+            .setNegativeButton("取消",null)
+            .setPositiveButton("已确认，继续",(dialog,which)->runCheck(wifi,true,true,input))
+            .show();
     }
     public void onRequestPermissionsResult(int id,String[] names,int[] grants){
         super.onRequestPermissionsResult(id,names,grants);
-        inspect(false);
+        inspect();
     }
     private void busy(boolean running){
+        start.setEnabled(!running);
+        user.setEnabled(!running);
+        password.setEnabled(!running);
         retry.setEnabled(!running);
         clear.setEnabled(!running);
     }
-    private String authenticate(boolean approved){
+    private String authenticate(Network wifi,boolean approved,boolean confirmed,JSONArray input){
         try {
-            android.net.Network wifi=Portal.wifi(this);
-            if (Portal.online(this,wifi)) return "Wi-Fi 已联网，无需认证";
-            if (wifi==null || !Portal.campus(this)) return "请先连接 seu-wlan，再返回应用";
-            return Portal.check(this,wifi,approved);
+            return Portal.check(this,wifi,approved,confirmed,input);
+        } catch(javax.net.ssl.SSLException e){
+            return "无法验证学校网关的安全连接，请使用系统登录页";
+        } catch(java.net.SocketTimeoutException e){
+            return "学校网关响应超时，请重新检查或使用系统登录页";
+        } catch(java.io.IOException e){
+            return "无法访问学校网关，请检查 Wi-Fi 或使用系统登录页";
         } catch(Exception e){
-            return "无法确认网关状态，请检查 Wi-Fi 后重试";
+            return "无法识别网关响应，请使用系统登录页";
         }
     }
-    private void runCheck(boolean approved){
-        showForm(false);
+    private void runCheck(Network wifi,boolean approved,boolean confirmed,JSONArray input){
+        if (!visible || request!=null) return;
         busy(true);
         state.setText(approved?"正在复查并连接校园网…":"正在检查校园网认证状态…");
         request=new Thread(()->{
             Thread current=Thread.currentThread();
-            String result=authenticate(approved);
+            String result=authenticate(wifi,approved,confirmed,input);
             ui.post(()->{
                 if (request!=current) return;
                 request=null;
                 busy(false);
                 state.setText(result);
-                showForm(Portal.PENDING.equals(result));
+                if (Portal.SUCCESS.equals(result) && input!=null){
+                    try {
+                        Vault.save(this,input.getString(0),input.getString(1));
+                        user.setText(""); password.setText("");
+                    } catch(Exception e){state.setText("已登录，但无法加密保存凭据");}
+                }
+                refresh();
+                if (Portal.PENDING.equals(result))
+                    start.setText(saved()?"连接校园网":"保存并连接校园网");
             });
         },"campus-check");
         request.start();
@@ -169,7 +181,7 @@ public class Main extends Activity {
     protected void onStart(){
         super.onStart();
         visible=true;
-        inspect(false);
+        inspect();
     }
     protected void onStop(){
         visible=false;

@@ -30,18 +30,33 @@ final class Portal {
             }
         } finally { h.disconnect(); }
     }
-    static boolean campus(Context c) {
-        String ssid = c.getSystemService(WifiManager.class).getConnectionInfo().getSSID();
-        return "\"seu-wlan\"".equals(ssid) || "seu-wlan".equals(ssid);
+    static WifiName name(Context c,Network n) {
+        try {
+            ConnectivityManager cm=c.getSystemService(ConnectivityManager.class);
+            NetworkCapabilities caps=cm.getNetworkCapabilities(n);
+            if (caps!=null && caps.getTransportInfo() instanceof android.net.wifi.WifiInfo) {
+                android.net.wifi.WifiInfo info=(android.net.wifi.WifiInfo)caps.getTransportInfo();
+                WifiName result=WifiName.classify(info.getSSID());
+                if (result!=WifiName.UNKNOWN) return result;
+            }
+            android.net.wifi.WifiInfo info=c.getSystemService(WifiManager.class).getConnectionInfo();
+            return info==null ? WifiName.UNKNOWN : WifiName.classify(info.getSSID());
+        } catch (SecurityException e) { return WifiName.UNKNOWN; }
     }
     static Network wifi(Context c) {
         ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
+        Network best=null;
+        int priority=-1;
         for (Network n:cm.getAllNetworks()) {
-            NetworkCapabilities caps = cm.getNetworkCapabilities(n);
-            if (caps!=null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                    && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return n;
+            NetworkCapabilities caps=cm.getNetworkCapabilities(n);
+            if (caps==null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue;
+            int score=(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)?4:0)
+                    + (n.equals(cm.getActiveNetwork())?2:0)
+                    + (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)?1:0);
+            if (score>priority) { best=n; priority=score; }
         }
-        return null;
+        return best;
     }
     static boolean online(Context c, Network wifi) {
         if (wifi==null) return false;
@@ -51,9 +66,15 @@ final class Portal {
                 && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL);
     }
+    static final String SUCCESS="认证成功 · 校园网在线";
     static final String PENDING="seu-wlan · 待登录";
-    static String check(Context c, Network n, boolean approved) throws Exception {
+    static String check(Context c, Network n, boolean approved, boolean confirmed, JSONArray entered) throws Exception {
         if (online(c,n)) return "Wi-Fi 已联网，无需认证";
+        if (!n.equals(wifi(c))) return "Wi-Fi 已变化，请重新检查";
+        WifiName id=name(c,n);
+        if (!confirmed && id!=WifiName.CAMPUS)
+            return id==WifiName.UNKNOWN ? "已连接 Wi-Fi，系统未提供名称。确认是校园网后可手动登录。"
+                    : "当前 Wi-Fi 名称与 seu-wlan 不同，请核对后再手动登录。";
         JSONObject state = get(n,STATUS);
         if ("1".equals(state.optString("result"))) return "已认证 · 校园网在线";
         if (!"0".equals(state.optString("result"))) return "网关状态未知，未提交密码";
@@ -62,24 +83,24 @@ final class Portal {
             if (!state.isNull(k) && !state.optString(k).isEmpty()) { ip=state.getString(k); break; }
         }
         if (ip.isEmpty()) return "网关未返回校园网 IP";
-        if (Thread.currentThread().isInterrupted() || !n.equals(wifi(c)) || !campus(c))
+        if (Thread.currentThread().isInterrupted() || !n.equals(wifi(c)) || (!confirmed && name(c,n)!=WifiName.CAMPUS))
             return "网络已变化，请重新检查";
         if (online(c,n)) return "Wi-Fi 已联网，无需认证";
         if (!approved) return PENDING;
         JSONArray pair;
-        try { pair=Vault.read(c); }
+        try { pair=entered!=null ? entered : Vault.read(c); }
         catch(Exception e){return "无法读取凭据，请重新填写账号和密码";}
         String login = Uri.parse("https://w.seu.edu.cn:801/eportal/?c=Portal&a=login&callback=dr1003&login_method=1")
                 .buildUpon().appendQueryParameter("user_account",",0,"+pair.getString(0))
                 .appendQueryParameter("user_password",pair.getString(1))
                 .appendQueryParameter("wlan_user_ip",ip).build().toString();
-        if (Thread.currentThread().isInterrupted() || !campus(c) || !n.equals(wifi(c)))
+        if (Thread.currentThread().isInterrupted() || (!confirmed && name(c,n)!=WifiName.CAMPUS) || !n.equals(wifi(c)))
             return "网络已变化，请重新认证";
         if (online(c,n)) return "Wi-Fi 已联网，无需认证";
         if (!"1".equals(get(n,login).optString("result"))) return "认证被拒绝，请核对账号密码";
         for (int i=0;i<3;i++) {
             Thread.sleep(500);
-            if ("1".equals(get(n,STATUS).optString("result"))) return "认证成功 · 校园网在线";
+            if ("1".equals(get(n,STATUS).optString("result"))) return SUCCESS;
         }
         return "尚未确认登录成功";
     }
