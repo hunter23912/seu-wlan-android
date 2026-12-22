@@ -161,7 +161,7 @@ public class Main extends Activity {
                 request=null;
                 busy(false);
                 state.setText(result);
-                if (Portal.SUCCESS.equals(result) && input!=null){
+                if (LoginResult.SUCCESS.equals(result) && input!=null){
                     try {
                         Vault.save(this,input.getString(0),input.getString(1));
                         user.setText(""); password.setText("");

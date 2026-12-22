@@ -70,7 +70,17 @@ final class Portal {
                 && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL);
     }
-    static final String SUCCESS="认证成功 · 校园网在线";
+    private static String submit(Context c, Network n, String url) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT<34)
+            return get(n,url,Diagnosis.Step.LOGIN).optString("result");
+        try {
+            String s=EngineLogin.submit(c,n,url);
+            return new JSONObject(s.substring(s.indexOf("{"),s.lastIndexOf("}")+1)).optString("result");
+        } catch (InterruptedException e){ throw e; }
+        catch (LinkageError | UnsupportedOperationException e){
+            throw new Diagnosis(Diagnosis.Step.LOGIN,new Diagnosis.Transport("系统网络引擎不可用"));
+        } catch (Exception e){ throw new Diagnosis(Diagnosis.Step.LOGIN,e); }
+    }
     static final String PENDING="seu-wlan · 待登录";
     static String check(Context c, Network n, boolean approved, boolean confirmed, JSONArray entered) throws Exception {
         if (online(c,n)) return "Wi-Fi 已联网，无需认证";
@@ -101,11 +111,11 @@ final class Portal {
         if (Thread.currentThread().isInterrupted() || (!confirmed && name(c,n)!=WifiName.CAMPUS) || !n.equals(wifi(c)))
             return "网络已变化，请重新认证";
         if (online(c,n)) return "Wi-Fi 已联网，无需认证";
-        if (!"1".equals(get(n,login,Diagnosis.Step.LOGIN).optString("result"))) return "认证被拒绝，请核对账号密码";
-        for (int i=0;i<3;i++) {
-            Thread.sleep(500);
-            if ("1".equals(get(n,STATUS,Diagnosis.Step.VERIFY).optString("result"))) return SUCCESS;
-        }
-        return "尚未确认登录成功";
+        return LoginResult.resolve(()->submit(c,n,login),()->{
+            Thread.sleep(600);
+            if (!n.equals(wifi(c))) throw new Diagnosis(Diagnosis.Step.VERIFY,
+                    new Diagnosis.Transport("Wi-Fi 已变化"));
+            return get(n,STATUS,Diagnosis.Step.VERIFY).optString("result");
+        });
     }
 }

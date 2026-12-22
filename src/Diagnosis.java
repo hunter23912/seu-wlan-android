@@ -6,6 +6,10 @@ import java.security.cert.*;
 import javax.net.ssl.*;
 
 final class Diagnosis extends Exception {
+    final String summary;
+    static final class Transport extends IOException {
+        Transport(String label){ super(label); }
+    }
     enum Step {
         STATUS("查询状态 · 443","尚未提交密码"),
         LOGIN("提交登录 · 801","登录结果未知，请先重新检查"),
@@ -16,9 +20,14 @@ final class Diagnosis extends Exception {
 
     // Never display nested exception messages. They may contain the login URL.
     Diagnosis(Step step, Exception failure){
-        super(step.label+"\n"+category(failure)+"\n"+step.hint);
+        this(step,category(failure));
+    }
+    private Diagnosis(Step step,String label){
+        super(step.label+"\n"+label+"\n"+step.hint);
+        summary=step.label+" · "+label;
     }
     static String category(Throwable failure){
+        if (failure instanceof Transport) return failure.getMessage();
         boolean cert=false;
         for (Throwable e=failure; e!=null; e=e.getCause()){
             if (e instanceof CertificateExpiredException) return "证书已过期，请核对手机日期";
