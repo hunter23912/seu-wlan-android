@@ -16,7 +16,7 @@ public class Main extends Activity {
     private LinearLayout box;
     private EditText user, password;
     private TextView state;
-    private Button start, clear, retry;
+    private Button start, clear, retry, test;
     private Thread request;
     private boolean visible;
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -78,11 +78,13 @@ public class Main extends Activity {
         label("东南校园网",30,6).setTypeface(Typeface.DEFAULT_BOLD);
         state=label("连接 seu-wlan 后，填写账号和密码",16,20);
         state.setBackground(bg(0xffc8eee3)); state.setPadding(dp(16),dp(18),dp(16),dp(18));
+        test=button("检查登录连接（不提交账号密码）",false,v->testConnection());
         label("首次填写账号和密码，登录成功后自动保存。已保存时可留空，直接点登录。",15,18);
         user=field("一卡通号",1|0x80000);
         password=field("校园网密码",1|0x80);
         label("凭据仅在本机加密保存。无法识别 Wi-Fi 名称时，请先在系统设置中确认已连接校园网。",14,12);
         start=button("连接校园网",true,v->connect());
+
         retry=button("重新检查",false,v->inspect());
         button("授权识别 Wi-Fi 名称（可选）",false,v->{
             if (checkSelfPermission(ACCESS_FINE_LOCATION)!=0)
@@ -138,6 +140,7 @@ public class Main extends Activity {
         user.setEnabled(!running);
         password.setEnabled(!running);
         retry.setEnabled(!running);
+        test.setEnabled(!running);
         clear.setEnabled(!running);
     }
     private String authenticate(Network wifi,boolean approved,boolean confirmed,JSONArray input){
@@ -149,13 +152,22 @@ public class Main extends Activity {
             return "无法识别网关响应，请使用系统登录页";
         }
     }
+    private void testConnection(){
+        Network wifi=Portal.wifi(this);
+        if (wifi==null){state.setText("请先连接 SEU-WLAN"); return;}
+        runTask("检查 801 安全连接，不读取账号密码…",()->ConnectionCheck.run(wifi),null);
+    }
     private void runCheck(Network wifi,boolean approved,boolean confirmed,JSONArray input){
+        runTask(approved?"正在复查并连接校园网…":"正在检查校园网认证状态…",
+                ()->authenticate(wifi,approved,confirmed,input), input);
+    }
+    private void runTask(String label,java.util.function.Supplier<String> task,JSONArray input){
         if (!visible || request!=null) return;
         busy(true);
-        state.setText(approved?"正在复查并连接校园网…":"正在检查校园网认证状态…");
+        state.setText(label);
         request=new Thread(()->{
             Thread current=Thread.currentThread();
-            String result=authenticate(wifi,approved,confirmed,input);
+            String result=task.get();
             ui.post(()->{
                 if (request!=current) return;
                 request=null;

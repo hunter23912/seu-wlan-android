@@ -65,7 +65,9 @@ final class EngineLogin implements UrlRequest.Callback {
         done.countDown();
     }
     public void onFailed(UrlRequest req,UrlResponseInfo info,HttpException e){
-        error="系统网络引擎连接失败";
+        error=info==null?"未收到响应头":"读取响应失败";
+        String detail=Diagnosis.detail(e);
+        if (!detail.isEmpty()) error+=" · "+detail;
         if (e instanceof NetworkException){
             int code=((NetworkException)e).getErrorCode();
             error+="（"+code+"）";

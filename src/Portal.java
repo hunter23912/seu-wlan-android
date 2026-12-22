@@ -9,6 +9,7 @@ import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
 
 final class Portal {
+    static final String ENDPOINT="https://w.seu.edu.cn:801/eportal/";
     private static final String STATUS = "https://w.seu.edu.cn/drcom/chkstatus?callback=dr1002";
     private static JSONObject get(Network wifi, String url, Diagnosis.Step step) throws Diagnosis {
         try { return request(wifi,url); }
@@ -104,7 +105,7 @@ final class Portal {
         JSONArray pair;
         try { pair=entered!=null ? entered : Vault.read(c); }
         catch(Exception e){return "无法读取凭据，请重新填写账号和密码";}
-        String login = Uri.parse("https://w.seu.edu.cn:801/eportal/?c=Portal&a=login&callback=dr1003&login_method=1")
+        String login = Uri.parse(ENDPOINT+"?c=Portal&a=login&callback=dr1003&login_method=1")
                 .buildUpon().appendQueryParameter("user_account",",0,"+pair.getString(0))
                 .appendQueryParameter("user_password",pair.getString(1))
                 .appendQueryParameter("wlan_user_ip",ip).build().toString();
